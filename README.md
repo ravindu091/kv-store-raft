@@ -46,7 +46,12 @@ python -m cli.main cas seat A B --client c2
 # Run concurrent clients with timestamped JSONL observations
 python -m cli.main concurrent --clients 4 --ops 5
 
-# Live watch views (time, consensus, fault, replication)
+# Live all-nodes CMD status dashboard (flicker-free ANSI, Ctrl+C to exit)
+python -m cli.main dashboard
+# Options: --interval 0.4  --no-color  --once
+
+# Individual live watch views (all, time, consensus, fault, replication)
+python -m cli.main watch --view all
 python -m cli.main watch --view time
 python -m cli.main watch --view consensus
 python -m cli.main watch --view fault

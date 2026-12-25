@@ -163,10 +163,27 @@ async def cmd_concurrent(args: argparse.Namespace) -> int:
     return 0 if ok_count == len(all_rows) else 1
 
 
+async def cmd_dashboard(args: argparse.Namespace) -> int:
+    from cli.views.dashboard_view import watch_dashboard
+
+    nodes = parse_nodes_arg(args.nodes)
+    await watch_dashboard(
+        nodes,
+        interval_s=args.interval,
+        no_color=bool(args.no_color),
+        max_ticks=1 if args.once else None,
+    )
+    return 0
+
+
 async def cmd_watch(args: argparse.Namespace) -> int:
     nodes = parse_nodes_arg(args.nodes)
     view = args.view
-    if view == "time":
+    if view == "all":
+        from cli.views.dashboard_view import watch_dashboard
+
+        await watch_dashboard(nodes, interval_s=args.interval)
+    elif view == "time":
         from cli.views.time_view import watch_time
 
         await watch_time(nodes, interval_s=args.interval)
@@ -260,8 +277,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_conc.add_argument("--ops", type=int, default=5)
     p_conc.add_argument("--prefix", default="conc")
 
+    p_dash = sub.add_parser("dashboard", help="Live all-nodes status dashboard in CMD")
+    p_dash.add_argument("--interval", type=float, default=0.4, help="Refresh interval in seconds")
+    p_dash.add_argument("--no-color", action="store_true", help="Disable ANSI colors")
+    p_dash.add_argument("--once", action="store_true", help="Render one frame and exit")
+
     p_watch = sub.add_parser("watch", help="Watch a live CLI view")
-    p_watch.add_argument("--view", required=True, choices=["time", "consensus", "fault", "replication"])
+    p_watch.add_argument("--view", required=True, choices=["all", "time", "consensus", "fault", "replication"])
     p_watch.add_argument("--interval", type=float, default=0.5)
 
     p_demo = sub.add_parser("demo", help="Run fault-injection demo 1-5")
@@ -281,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_fault(args))
     if args.command == "concurrent":
         return asyncio.run(cmd_concurrent(args))
+    if args.command == "dashboard":
+        return asyncio.run(cmd_dashboard(args))
     if args.command == "watch":
         return asyncio.run(cmd_watch(args))
     if args.command == "demo":
