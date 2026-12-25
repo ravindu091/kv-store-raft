@@ -72,6 +72,7 @@ class Raft:
         # Pending client propose futures keyed by log index -> (term, Future[Result]).
         self._pending: dict[int, tuple[int, asyncio.Future[kv_pb2.Result]]] = {}
         self._propose_timeout_s: float = max(1.5, config.election_max_ms / 1000.0 * 2.0)
+        self._recovering: bool = False
 
     def restore(self) -> None:
         """Load persistent (term, vote, log) from Storage on startup/restart."""
@@ -81,6 +82,7 @@ class Raft:
         self.current_term = term
         self.voted_for = voted_for
         self.log = list(log)
+        self._recovering = len(self.log) > 0
         self.events.emit(
             "storage_restored",
             tick=True,
@@ -170,6 +172,7 @@ class Raft:
                                 lamport=res.lamport,
                             )
                         )
+        self._emit_caught_up_if_ready()
 
     def _advance_commit_index(self) -> None:
         if self.role != "leader":
@@ -246,6 +249,17 @@ class Raft:
         self._advance_commit_index()
         if self.transport is not None:
             asyncio.create_task(self.broadcast_heartbeats())
+
+    def _emit_caught_up_if_ready(self) -> None:
+        if self._recovering and self.commit_index > 0 and self.last_applied >= self.commit_index:
+            self._recovering = False
+            self.events.emit(
+                "recovery_complete",
+                tick=True,
+                term=self.current_term,
+                commit_index=self.commit_index,
+                last_applied=self.last_applied,
+            )
 
     # --- RPC handlers ---
 

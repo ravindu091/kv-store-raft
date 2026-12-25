@@ -11,7 +11,16 @@ import grpc
 from node.config import NodeConfig
 from node.events import EventLog
 from node.faults import Faults
-from proto import kv_pb2, kv_pb2_grpc
+from proto import kv_pb2_grpc
+
+
+_CHANNEL_OPTIONS = [
+    ("grpc.initial_reconnect_backoff_ms", 100),
+    ("grpc.min_reconnect_backoff_ms", 100),
+    ("grpc.max_reconnect_backoff_ms", 500),
+    ("grpc.keepalive_time_ms", 10000),
+    ("grpc.keepalive_timeout_ms", 2000),
+]
 
 
 class Transport:
@@ -38,11 +47,20 @@ class Transport:
         if stub is not None:
             return stub
         addr = self.config.peers[peer_id]
-        ch = grpc.aio.insecure_channel(addr)
+        ch = grpc.aio.insecure_channel(addr, options=_CHANNEL_OPTIONS)
         stub = kv_pb2_grpc.RaftStub(ch)
         self._channels[peer_id] = ch
         self._stubs[peer_id] = stub
         return stub
+
+    async def _reset_peer_channel(self, peer_id: str) -> None:
+        self._stubs.pop(peer_id, None)
+        ch = self._channels.pop(peer_id, None)
+        if ch is not None:
+            try:
+                await ch.close()
+            except Exception:
+                pass
 
     async def call(self, peer_id: str, rpc: str, req: Any) -> Any | None:
         """Send RequestVote or AppendEntries to peer_id.
@@ -74,9 +92,19 @@ class Transport:
             if rpc == "AppendEntries":
                 return await stub.AppendEntries(req, timeout=self._timeout_s)
             raise ValueError(f"Unknown Raft RPC: {rpc!r}")
-        except (grpc.aio.AioRpcError, asyncio.TimeoutError):
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() in (
+                grpc.StatusCode.UNAVAILABLE,
+                grpc.StatusCode.DEADLINE_EXCEEDED,
+                grpc.StatusCode.UNKNOWN,
+            ):
+                await self._reset_peer_channel(peer_id)
+            return None
+        except asyncio.TimeoutError:
+            await self._reset_peer_channel(peer_id)
             return None
         except Exception:
+            await self._reset_peer_channel(peer_id)
             return None
 
     async def close(self) -> None:

@@ -204,3 +204,108 @@ def test_leader_does_not_commit_old_term_entry_directly() -> None:
     r.match_index = {"node2": 2, "node3": 2, "node4": 0, "node5": 0}
     r._advance_commit_index()
     assert r.commit_index == 2
+
+
+def test_divergent_log_truncation_and_repair() -> None:
+    r = _make_raft("node2", ["node1", "node2", "node3"])
+    r.current_term = 2
+    # Follower has uncommitted stale entry at index 2 from old term 1
+    r.log = [
+        kv_pb2.LogEntry(term=1, command=kv_pb2.Command(op="PUT", key="a", value="1")),
+        kv_pb2.LogEntry(term=1, command=kv_pb2.Command(op="PUT", key="b", value="stale")),
+    ]
+    # Leader in term 2 sends index 2..3 with term 2
+    rep = r.handle_append(
+        kv_pb2.AppendRequest(
+            term=2,
+            leader_id="node1",
+            prev_log_index=1,
+            prev_log_term=1,
+            entries=[
+                kv_pb2.LogEntry(term=2, command=kv_pb2.Command(op="PUT", key="b", value="good")),
+                kv_pb2.LogEntry(term=2, command=kv_pb2.Command(op="PUT", key="c", value="3")),
+            ],
+            leader_commit=3,
+            lamport=10,
+        )
+    )
+    assert rep.success
+    assert rep.match_index == 3
+    assert len(r.log) == 3
+    assert r.log[1].term == 2
+    assert r.log[1].command.value == "good"
+    assert r.log[2].command.key == "c"
+    assert r.commit_index == 3
+
+
+async def test_restart_follower_catches_up_and_client_retries_apply_once(tmp_path: Path) -> None:
+    from cli.client import KVClient
+
+    ports = {f"node{i}": 55400 + i for i in range(1, 6)}
+    peers = {nid: f"127.0.0.1:{port}" for nid, port in ports.items()}
+
+    def make_node(nid: str) -> NodeServer:
+        return NodeServer(
+            NodeConfig(
+                node_id=nid,
+                listen_port=ports[nid],
+                peers=peers,
+                data_dir=str(tmp_path / nid),
+                heartbeat_ms=50,
+                election_min_ms=200,
+                election_max_ms=450,
+                rpc_timeout_ms=150,
+            ),
+            echo_stdout=False,
+        )
+
+    nodes = {nid: make_node(nid) for nid in ports}
+    for n in nodes.values():
+        await n.start()
+
+    try:
+        leader = None
+        for _ in range(50):
+            leaders = [n for n in nodes.values() if n.raft.role == "leader"]
+            if len(leaders) == 1:
+                leader = leaders[0]
+                break
+            await asyncio.sleep(0.05)
+        assert leader is not None
+
+        follower_id = next(nid for nid in sorted(ports) if nid != leader.config.node_id)
+        client = KVClient(nodes=peers, client_id="c-day4", rpc_timeout_s=0.5)
+
+        # Write initial keys via client (intentionally point first request at a follower).
+        cmd1 = kv_pb2.Command(op="PUT", key="k0", value="v0", client_id="c-day4", seq=1)
+        res1 = await client.execute(cmd1, target_node=follower_id)
+        assert res1.ok and res1.value == "v0"
+
+        # Stop follower, write 20 more keys while it is down.
+        await nodes[follower_id].stop(0.1)
+        for i in range(1, 21):
+            r = await client.put(f"k{i}", f"v{i}")
+            assert r.ok
+
+        # Retry original command (client_id="c-day4", seq=1) after value changed.
+        assert (await client.put("k0", "v0-new")).ok
+        retry = await client.execute(cmd1)
+        assert retry.ok and retry.value == "v0"
+        assert (await client.get("k0")).value == "v0-new"
+
+        # Restart follower from persisted disk state and verify full catch-up.
+        restarted = make_node(follower_id)
+        nodes[follower_id] = restarted
+        await restarted.start()
+
+        for _ in range(60):
+            if restarted.store.read("k20").ok and restarted.raft.last_applied >= leader.raft.commit_index:
+                break
+            await asyncio.sleep(0.05)
+
+        assert restarted.store.snapshot() == leader.store.snapshot()
+        assert restarted.store.read("k0").value == "v0-new"
+        assert restarted.store.read("k20").value == "v20"
+    finally:
+        for n in nodes.values():
+            await n.stop(0.1)
