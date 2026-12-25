@@ -1,0 +1,26 @@
+{
+  "mode": "embedded",
+  "runs": 10,
+  "results": {
+    "demo1": {
+      "pass": 10,
+      "fail": 0
+    },
+    "demo2": {
+      "pass": 10,
+      "fail": 0
+    },
+    "demo3": {
+      "pass": 10,
+      "fail": 0
+    },
+    "demo4": {
+      "pass": 10,
+      "fail": 0
+    },
+    "demo5": {
+      "pass": 10,
+      "fail": 0
+    }
+  }
+}
