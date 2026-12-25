@@ -56,6 +56,7 @@ class EventLog:
             self._seq += 1
             seq = self._seq
             event: dict[str, Any] = {
+                **data,
                 "seq": seq,
                 "node_id": self.node_id,
                 "kind": kind,
@@ -63,7 +64,6 @@ class EventLog:
                 "wall_time": round(self._time_fn(), 6),
                 "mono_time": round(time.monotonic(), 6),
                 "clock_offset_s": round(float(self._offset_fn()), 6),
-                **data,
             }
             line = json.dumps(event, sort_keys=True, separators=(",", ":"))
             self._buffer.append((seq, line))

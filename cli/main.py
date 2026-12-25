@@ -127,6 +127,42 @@ async def cmd_fault(args: argparse.Namespace) -> int:
     return 0
 
 
+async def cmd_concurrent(args: argparse.Namespace) -> int:
+    nodes = parse_nodes_arg(args.nodes)
+
+    async def worker(cid: str) -> list[dict]:
+        client = KVClient(nodes=nodes, client_id=cid)
+        out: list[dict] = []
+        for i in range(args.ops):
+            key = f"{args.prefix}-{cid}-{i}"
+            val = f"{cid}-{i}"
+            res = await client.put(key, val)
+            obs = client.observations[-1]
+            row = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()),
+                "client_id": obs.client_id,
+                "seq": obs.seq,
+                "op": obs.op,
+                "key": obs.key,
+                "node": obs.node_id,
+                "ok": res.ok,
+                "value": res.value,
+                "error": res.error,
+                "leader_id": res.leader_id,
+                "lamport": res.lamport,
+                "latency_ms": obs.latency_ms,
+            }
+            print(json.dumps(row), flush=True)
+            out.append(row)
+        return out
+
+    results = await asyncio.gather(*[worker(f"c{i + 1}") for i in range(args.clients)])
+    all_rows = [r for batch in results for r in batch]
+    ok_count = sum(1 for r in all_rows if r["ok"])
+    print(f"# Concurrent summary: {ok_count}/{len(all_rows)} succeeded across {args.clients} clients", file=sys.stderr)
+    return 0 if ok_count == len(all_rows) else 1
+
+
 async def cmd_watch(args: argparse.Namespace) -> int:
     nodes = parse_nodes_arg(args.nodes)
     view = args.view
@@ -219,6 +255,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_fault.add_argument("--drop-rate", type=float, default=0.0)
     p_fault.add_argument("--clock-offset", type=float, default=0.0)
 
+    p_conc = sub.add_parser("concurrent", help="Run multiple concurrent clients with timestamped logs")
+    p_conc.add_argument("--clients", type=int, default=3)
+    p_conc.add_argument("--ops", type=int, default=5)
+    p_conc.add_argument("--prefix", default="conc")
+
     p_watch = sub.add_parser("watch", help="Watch a live CLI view")
     p_watch.add_argument("--view", required=True, choices=["time", "consensus", "fault", "replication"])
     p_watch.add_argument("--interval", type=float, default=0.5)
@@ -238,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_kv(args))
     if args.command == "fault":
         return asyncio.run(cmd_fault(args))
+    if args.command == "concurrent":
+        return asyncio.run(cmd_concurrent(args))
     if args.command == "watch":
         return asyncio.run(cmd_watch(args))
     if args.command == "demo":

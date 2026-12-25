@@ -54,6 +54,14 @@ class Faults:
         with self._lock:
             return peer_id in self._blocked_peers
 
+    def clear(self) -> None:
+        """Reset all injected faults back to normal operation."""
+        with self._lock:
+            self._blocked_peers.clear()
+            self._delay_ms = 0
+            self._drop_rate = 0.0
+            self._clock_offset_s = 0.0
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {

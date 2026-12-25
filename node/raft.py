@@ -154,7 +154,7 @@ class Raft:
                 op=entry.command.op,
                 key=entry.command.key,
                 client_id=entry.command.client_id,
-                seq=entry.command.seq,
+                req_seq=entry.command.seq,
                 ok=res.ok,
             )
             pending_entry = self._pending.pop(idx, None)
@@ -264,7 +264,15 @@ class Raft:
     # --- RPC handlers ---
 
     def handle_vote(self, req: kv_pb2.VoteRequest) -> kv_pb2.VoteReply:
-        self.clock.update(req.lamport)
+        recv_ts = self.clock.update(req.lamport)
+        self.events.emit(
+            "rpc_recv",
+            lamport=recv_ts,
+            rpc="RequestVote",
+            from_node=req.candidate_id,
+            term=int(req.term),
+            req_lamport=int(req.lamport),
+        )
         if self._on_peer_alive is not None and req.candidate_id:
             self._on_peer_alive(req.candidate_id)
 
@@ -304,7 +312,18 @@ class Raft:
         return kv_pb2.VoteReply(term=self.current_term, granted=granted, lamport=ts)
 
     def handle_append(self, req: kv_pb2.AppendRequest) -> kv_pb2.AppendReply:
-        self.clock.update(req.lamport)
+        recv_ts = self.clock.update(req.lamport)
+        if req.entries:
+            self.events.emit(
+                "rpc_recv",
+                lamport=recv_ts,
+                rpc="AppendEntries",
+                from_node=req.leader_id,
+                term=int(req.term),
+                req_lamport=int(req.lamport),
+                prev_idx=int(req.prev_log_index),
+                count=len(req.entries),
+            )
         if self._on_peer_alive is not None and req.leader_id:
             self._on_peer_alive(req.leader_id)
 
@@ -581,7 +600,7 @@ class Raft:
             op=cmd.op,
             key=cmd.key,
             client_id=cmd.client_id,
-            seq=cmd.seq,
+            req_seq=cmd.seq,
         )
 
         # Handle single-node cluster or immediately trigger replication.

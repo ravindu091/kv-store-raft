@@ -36,7 +36,7 @@ class KVService(kv_pb2_grpc.KVServicer):
             op=request.op,
             key=request.key,
             client_id=request.client_id,
-            seq=request.seq,
+            req_seq=request.seq,
             stale=request.stale,
         )
 
@@ -53,14 +53,13 @@ class KVService(kv_pb2_grpc.KVServicer):
                 value=res.value,
                 error=res.error,
                 client_id=request.client_id,
-                seq=request.seq,
+                req_seq=request.seq,
             )
             return res
 
         # Linearizable PUT, CAS, and normal GET go through the Raft log.
         res = await self._raft.propose(request)
-        if res.lamport == 0:
-            res.lamport = self._clock.tick()
+        res.lamport = self._clock.tick()
         self._events.emit(
             "kv_res",
             lamport=res.lamport,
@@ -70,6 +69,6 @@ class KVService(kv_pb2_grpc.KVServicer):
             error=res.error,
             leader_id=res.leader_id,
             client_id=request.client_id,
-            seq=request.seq,
+            req_seq=request.seq,
         )
         return res
