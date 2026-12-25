@@ -121,3 +121,86 @@ async def test_five_node_cluster_elects_single_leader_per_term(tmp_path: Path) -
     finally:
         for n in nodes:
             await n.stop(0.1)
+
+
+async def test_put_replicates_to_all_five_nodes_and_follower_redirects(tmp_path: Path) -> None:
+    import grpc
+    from proto import kv_pb2_grpc
+
+    ports = {f"node{i}": 55300 + i for i in range(1, 6)}
+    peers = {nid: f"127.0.0.1:{port}" for nid, port in ports.items()}
+    nodes = [
+        NodeServer(
+            NodeConfig(
+                node_id=nid,
+                listen_port=port,
+                peers=peers,
+                data_dir=str(tmp_path / nid),
+                heartbeat_ms=50,
+                election_min_ms=200,
+                election_max_ms=450,
+                rpc_timeout_ms=150,
+            ),
+            echo_stdout=False,
+        )
+        for nid, port in ports.items()
+    ]
+    for n in nodes:
+        await n.start()
+
+    try:
+        leader = None
+        for _ in range(50):
+            leaders = [n for n in nodes if n.raft.role == "leader"]
+            if len(leaders) == 1:
+                leader = leaders[0]
+                break
+            await asyncio.sleep(0.05)
+        assert leader is not None
+
+        follower = next(n for n in nodes if n.config.node_id != leader.config.node_id)
+
+        # Follower returns NOT_LEADER with leader hint
+        async with grpc.aio.insecure_channel(peers[follower.config.node_id]) as ch:
+            res = await kv_pb2_grpc.KVStub(ch).Execute(
+                kv_pb2.Command(op="PUT", key="seat", value="A", client_id="c1", seq=1, lamport=1),
+                timeout=2.0,
+            )
+            assert not res.ok
+            assert res.error == "NOT_LEADER"
+            assert res.leader_id == leader.config.node_id
+            assert res.lamport > 1
+
+        # Leader commits and replicates PUT to all 5 nodes
+        async with grpc.aio.insecure_channel(peers[leader.config.node_id]) as ch:
+            res = await kv_pb2_grpc.KVStub(ch).Execute(
+                kv_pb2.Command(op="PUT", key="seat", value="A", client_id="c1", seq=1, lamport=res.lamport + 1),
+                timeout=2.0,
+            )
+            assert res.ok
+            assert res.value == "A"
+
+        # Wait briefly for followers to learn commit_index and apply
+        await asyncio.sleep(0.25)
+        for n in nodes:
+            assert n.store.read("seat").value == "A", f"{n.config.node_id} missing replicated key"
+    finally:
+        for n in nodes:
+            await n.stop(0.1)
+
+
+def test_leader_does_not_commit_old_term_entry_directly() -> None:
+    r = _make_raft("node1", ["node1", "node2", "node3", "node4", "node5"])
+    r.role = "leader"
+    r.current_term = 2
+    # Log index 1 belongs to old term 1
+    r.log.append(kv_pb2.LogEntry(term=1, command=kv_pb2.Command(op="PUT", key="k", value="v1")))
+    r.match_index = {"node2": 1, "node3": 1, "node4": 0, "node5": 0}
+    r._advance_commit_index()
+    assert r.commit_index == 0  # must NOT commit term-1 entry directly
+
+    # Appending term-2 entry replicated on majority commits BOTH index 1 and 2
+    r.log.append(kv_pb2.LogEntry(term=2, command=kv_pb2.Command(op="NOOP")))
+    r.match_index = {"node2": 2, "node3": 2, "node4": 0, "node5": 0}
+    r._advance_commit_index()
+    assert r.commit_index == 2

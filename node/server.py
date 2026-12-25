@@ -16,7 +16,10 @@ from node.config import NodeConfig
 from node.detector import ElectionTimer, HeartbeatLoop, PeerDetector
 from node.events import EventLog
 from node.faults import Faults
+from node.kv_service import KVService
+from node.kvstore import KVStore
 from node.raft import Raft
+from node.storage import Storage
 from node.transport import Transport
 from proto import kv_pb2, kv_pb2_grpc
 
@@ -38,21 +41,6 @@ class RaftServicer(kv_pb2_grpc.RaftServicer):
         context: grpc.aio.ServicerContext,
     ) -> kv_pb2.AppendReply:
         return self._raft.handle_append(request)
-
-
-class KVServicer(kv_pb2_grpc.KVServicer):
-    """Day 1 KV stub until KVService is implemented on Day 3."""
-
-    def __init__(self, raft: Raft) -> None:
-        self._raft = raft
-
-    async def Execute(
-        self,
-        request: kv_pb2.Command,
-        context: grpc.aio.ServicerContext,
-    ) -> kv_pb2.Result:
-        self._raft.clock.update(request.lamport)
-        return await self._raft.propose(request)
 
 
 class AdminServicer(kv_pb2_grpc.AdminServicer):
@@ -114,6 +102,8 @@ class NodeServer:
             log_path=log_path,
             echo_stdout=echo_stdout,
         )
+        self.storage = Storage(config.data_dir)
+        self.store = KVStore()
         self.transport = Transport(config=config, faults=self.faults, events=self.events)
         self.detector = PeerDetector(
             config.peer_ids,
@@ -124,9 +114,17 @@ class NodeServer:
             clock=self.clock,
             events=self.events,
             transport=self.transport,
+            storage=self.storage,
+            apply_fn=self.store.apply,
             on_peer_alive=self.detector.mark_alive,
             on_peer_failed=self.detector.mark_failed,
             peer_status_fn=self.detector.status_map,
+        )
+        self.kv_service = KVService(
+            raft=self.raft,
+            store=self.store,
+            clock=self.clock,
+            events=self.events,
         )
         self.election_timer = ElectionTimer(
             min_ms=config.election_min_ms,
@@ -141,10 +139,11 @@ class NodeServer:
         self._server: grpc.aio.Server | None = None
 
     async def start(self) -> int:
-        """Start the gRPC server and background timers, returning the bound port."""
+        """Restore persisted Raft state, start gRPC server and timers."""
+        self.raft.restore()
         self._server = grpc.aio.server()
         kv_pb2_grpc.add_RaftServicer_to_server(RaftServicer(self.raft), self._server)
-        kv_pb2_grpc.add_KVServicer_to_server(KVServicer(self.raft), self._server)
+        kv_pb2_grpc.add_KVServicer_to_server(self.kv_service, self._server)
         kv_pb2_grpc.add_AdminServicer_to_server(
             AdminServicer(self.raft, self.events, self.faults),
             self._server,
