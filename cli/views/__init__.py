@@ -1,0 +1,1 @@
+"""CLI watch views package."""

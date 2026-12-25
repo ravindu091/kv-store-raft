@@ -1,0 +1,102 @@
+syntax = "proto3";
+package kv;
+
+service Raft {
+  rpc RequestVote(VoteRequest) returns (VoteReply);
+  rpc AppendEntries(AppendRequest) returns (AppendReply);
+}
+
+service KV {
+  rpc Execute(Command) returns (Result);
+}
+
+service Admin {
+  rpc GetStatus(Empty) returns (Status);
+  rpc GetEvents(EventsRequest) returns (EventsReply);
+  rpc SetFault(FaultConfig) returns (Empty);
+}
+
+message Empty {}
+
+message Command {
+  string op = 1;          // PUT, GET, CAS, NOOP
+  string key = 2;
+  string value = 3;
+  string expected = 4;    // CAS only
+  string client_id = 5;
+  uint64 seq = 6;
+  bool stale = 7;         // GET only
+  uint64 lamport = 8;
+}
+
+message Result {
+  bool ok = 1;
+  string value = 2;
+  string error = 3;       // NOT_LEADER, TIMEOUT, CAS_MISMATCH, NOT_FOUND
+  string leader_id = 4;
+  uint64 lamport = 5;
+}
+
+message LogEntry {
+  uint64 term = 1;
+  Command command = 2;
+}
+
+message VoteRequest {
+  uint64 term = 1;
+  string candidate_id = 2;
+  uint64 last_log_index = 3;
+  uint64 last_log_term = 4;
+  uint64 lamport = 5;
+}
+
+message VoteReply {
+  uint64 term = 1;
+  bool granted = 2;
+  uint64 lamport = 3;
+}
+
+message AppendRequest {
+  uint64 term = 1;
+  string leader_id = 2;
+  uint64 prev_log_index = 3;
+  uint64 prev_log_term = 4;
+  repeated LogEntry entries = 5;
+  uint64 leader_commit = 6;
+  uint64 lamport = 7;
+}
+
+message AppendReply {
+  uint64 term = 1;
+  bool success = 2;
+  uint64 match_index = 3;
+  uint64 lamport = 4;
+}
+
+message Status {
+  string node_id = 1;
+  string role = 2;
+  uint64 term = 3;
+  string leader_id = 4;
+  uint64 lamport = 5;
+  uint64 last_log_index = 6;
+  uint64 commit_index = 7;
+  uint64 last_applied = 8;
+  map<string, string> peers = 9;
+}
+
+message EventsRequest {
+  uint64 after = 1;
+}
+
+message EventsReply {
+  repeated string json_lines = 1;
+  uint64 last = 2;
+}
+
+message FaultConfig {
+  repeated string blocked_peers = 1;
+  uint32 delay_ms = 2;
+  double drop_rate = 3;
+  double clock_offset_s = 4;
+}
