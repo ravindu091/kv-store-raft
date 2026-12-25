@@ -40,6 +40,16 @@ class Faults:
         with self._lock:
             return self._clock_offset_s
 
+    @property
+    def delay_ms(self) -> int:
+        with self._lock:
+            return self._delay_ms
+
+    @property
+    def drop_rate(self) -> float:
+        with self._lock:
+            return self._drop_rate
+
     def is_blocked(self, peer_id: str) -> bool:
         with self._lock:
             return peer_id in self._blocked_peers

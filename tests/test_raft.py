@@ -1,0 +1,123 @@
+"""Tests for M2 Raft election, voting rules, and single-leader-per-term invariant."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from node.clock import LamportClock
+from node.config import NodeConfig
+from node.events import EventLog
+from node.raft import Raft
+from node.server import NodeServer
+from proto import kv_pb2
+
+
+def _make_raft(node_id: str, peer_ids: list[str]) -> Raft:
+    peers = {pid: f"127.0.0.1:{5000 + i}" for i, pid in enumerate(peer_ids)}
+    cfg = NodeConfig(node_id=node_id, peers=peers)
+    clk = LamportClock()
+    ev = EventLog(node_id, clk)
+    return Raft(cfg, clk, ev)
+
+
+def test_vote_once_per_term_and_higher_term_step_down() -> None:
+    r = _make_raft("node1", ["node1", "node2", "node3", "node4", "node5"])
+    # Grants first vote in term 1
+    rep1 = r.handle_vote(kv_pb2.VoteRequest(term=1, candidate_id="node2", last_log_index=0, last_log_term=0, lamport=1))
+    assert rep1.granted
+    assert rep1.term == 1
+    assert r.voted_for == "node2"
+
+    # Denies second different candidate in same term
+    rep2 = r.handle_vote(kv_pb2.VoteRequest(term=1, candidate_id="node3", last_log_index=0, last_log_term=0, lamport=2))
+    assert not rep2.granted
+
+    # Re-grants to same candidate (idempotent on retry)
+    rep3 = r.handle_vote(kv_pb2.VoteRequest(term=1, candidate_id="node2", last_log_index=0, last_log_term=0, lamport=3))
+    assert rep3.granted
+
+    # Rejects stale term
+    rep_old = r.handle_vote(kv_pb2.VoteRequest(term=0, candidate_id="node4", last_log_index=0, last_log_term=0, lamport=4))
+    assert not rep_old.granted
+    assert rep_old.term == 1
+
+    # Higher term resets vote and grants to node4
+    rep_new = r.handle_vote(kv_pb2.VoteRequest(term=2, candidate_id="node4", last_log_index=0, last_log_term=0, lamport=5))
+    assert rep_new.granted
+    assert r.current_term == 2
+    assert r.voted_for == "node4"
+
+
+def test_log_up_to_date_check() -> None:
+    r = _make_raft("node1", ["node1", "node2", "node3"])
+    r.log.append(kv_pb2.LogEntry(term=2, command=kv_pb2.Command(op="PUT", key="k", value="v")))
+
+    # Lower term rejected even if longer log
+    rep_low = r.handle_vote(kv_pb2.VoteRequest(term=3, candidate_id="node2", last_log_index=5, last_log_term=1, lamport=1))
+    assert not rep_low.granted
+    assert r.current_term == 3
+
+    # Same term but shorter log rejected
+    rep_short = r.handle_vote(kv_pb2.VoteRequest(term=3, candidate_id="node2", last_log_index=0, last_log_term=2, lamport=2))
+    assert not rep_short.granted
+
+    # Same term and equal length accepted
+    rep_ok = r.handle_vote(kv_pb2.VoteRequest(term=3, candidate_id="node3", last_log_index=1, last_log_term=2, lamport=3))
+    assert rep_ok.granted
+
+
+async def test_five_node_cluster_elects_single_leader_per_term(tmp_path: Path) -> None:
+    ports = {f"node{i}": 55200 + i for i in range(1, 6)}
+    peers = {nid: f"127.0.0.1:{port}" for nid, port in ports.items()}
+    nodes = [
+        NodeServer(
+            NodeConfig(
+                node_id=nid,
+                listen_port=port,
+                peers=peers,
+                data_dir=str(tmp_path / nid),
+                heartbeat_ms=50,
+                election_min_ms=200,
+                election_max_ms=450,
+                rpc_timeout_ms=150,
+            ),
+            echo_stdout=False,
+        )
+        for nid, port in ports.items()
+    ]
+    for n in nodes:
+        await n.start()
+
+    try:
+        # Wait for an election to complete
+        leaders = []
+        for _ in range(40):
+            leaders = [n for n in nodes if n.raft.role == "leader"]
+            if len(leaders) == 1:
+                break
+            await asyncio.sleep(0.05)
+
+        assert len(leaders) == 1
+        leader = leaders[0]
+        # Verify at most one leader per term across all node event logs
+        import json
+
+        leaders_by_term: dict[int, set[str]] = {}
+        for n in nodes:
+            lines, _ = n.events.since(0)
+            for line in lines:
+                ev = json.loads(line)
+                if ev["kind"] == "became_leader":
+                    leaders_by_term.setdefault(ev["term"], set()).add(ev["node_id"])
+        for term, nids in leaders_by_term.items():
+            assert len(nids) <= 1, f"Multiple leaders in term {term}: {nids}"
+
+        # All other nodes recognize the leader after heartbeats settle
+        await asyncio.sleep(0.2)
+        for n in nodes:
+            if n.config.node_id != leader.config.node_id:
+                assert n.raft.leader_id == leader.config.node_id
+    finally:
+        for n in nodes:
+            await n.stop(0.1)

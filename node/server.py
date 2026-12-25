@@ -13,9 +13,11 @@ import grpc
 
 from node.clock import LamportClock
 from node.config import NodeConfig
+from node.detector import ElectionTimer, HeartbeatLoop, PeerDetector
 from node.events import EventLog
 from node.faults import Faults
 from node.raft import Raft
+from node.transport import Transport
 from proto import kv_pb2, kv_pb2_grpc
 
 
@@ -112,11 +114,34 @@ class NodeServer:
             log_path=log_path,
             echo_stdout=echo_stdout,
         )
-        self.raft = Raft(config=config, clock=self.clock, events=self.events)
+        self.transport = Transport(config=config, faults=self.faults, events=self.events)
+        self.detector = PeerDetector(
+            config.peer_ids,
+            suspect_after_ms=max(config.election_min_ms, config.heartbeat_ms * 4),
+        )
+        self.raft = Raft(
+            config=config,
+            clock=self.clock,
+            events=self.events,
+            transport=self.transport,
+            on_peer_alive=self.detector.mark_alive,
+            on_peer_failed=self.detector.mark_failed,
+            peer_status_fn=self.detector.status_map,
+        )
+        self.election_timer = ElectionTimer(
+            min_ms=config.election_min_ms,
+            max_ms=config.election_max_ms,
+            on_timeout=self.raft.start_election,
+        )
+        self.raft.timer = self.election_timer
+        self.heartbeat_loop = HeartbeatLoop(
+            interval_ms=config.heartbeat_ms,
+            on_tick=self.raft.broadcast_heartbeats,
+        )
         self._server: grpc.aio.Server | None = None
 
     async def start(self) -> int:
-        """Start the gRPC server and return the bound port."""
+        """Start the gRPC server and background timers, returning the bound port."""
         self._server = grpc.aio.server()
         kv_pb2_grpc.add_RaftServicer_to_server(RaftServicer(self.raft), self._server)
         kv_pb2_grpc.add_KVServicer_to_server(KVServicer(self.raft), self._server)
@@ -129,9 +154,14 @@ class NodeServer:
             raise RuntimeError(f"Failed to bind port {self.config.listen_port}")
         await self._server.start()
         self.events.emit("node_start", tick=True, port=bound)
+        self.election_timer.start()
+        self.heartbeat_loop.start()
         return bound
 
     async def stop(self, grace: float = 0.5) -> None:
+        await self.heartbeat_loop.stop()
+        await self.election_timer.stop()
+        await self.transport.close()
         if self._server is not None:
             self.events.emit("node_stop", tick=True)
             await self._server.stop(grace)
