@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from typing import Any
 
@@ -40,7 +41,10 @@ class KVStore:
             if dedup_key is not None and dedup_key in self._history:
                 return self._clone_result(self._history[dedup_key])
 
-            if op == "PUT":
+            if op == "LIST":
+                # A committed read returns a consistent snapshot of all keys.
+                res = kv_pb2.Result(ok=True, value=json.dumps(self._data, sort_keys=True))
+            elif op == "PUT":
                 self._data[cmd.key] = cmd.value
                 res = kv_pb2.Result(ok=True, value=cmd.value)
             elif op == "GET":

@@ -144,3 +144,14 @@ python scripts/measure.py --runs 10 --out results
 - Linearizable reads go through the Raft log rather than using a ReadIndex/lease optimization.
 - Followers track peer liveness only from RPCs received from the leader, so other followers appear as `suspected` in the fault view during steady state.
 - `KVStore` retains client dedup entries in memory per `(client_id, seq)` and replays them from the persisted Raft log on restart.
+
+## Unified CLI manager
+
+From the repository root, run `python -m cli.manager`.
+Start the cluster first with `docker compose up --build -d`. Rebuild after
+updating the node code so the View all keys command is available.
+
+The menu supports storing, reading and listing keys, compare-and-set, stopping
+and starting individual nodes, live events, concurrent clients, partition and
+heal controls, and all five assignment demos. Use Ctrl+C to leave the live
+view. Node controls and demos use Docker Compose.
