@@ -70,9 +70,10 @@ async def watch_time(
                     for k, v in ev.items()
                     if k not in ("seq", "node_id", "kind", "lamport", "wall_time", "mono_time", "clock_offset_s")
                 }
+                offset_str = f"{ev.get('clock_offset_s', 0.0):+.2f}"
                 print(
                     f"{ev['lamport']:<8} {ev['node_id']:<7} {_fmt_wall(ev['wall_time']):<13} "
-                    f"{ev.get('clock_offset_s', 0.0):+<9.2f} {ev['kind']:<18} {details}"
+                    f"{offset_str:<9} {ev['kind']:<18} {details}"
                 )
 
             ticks += 1
