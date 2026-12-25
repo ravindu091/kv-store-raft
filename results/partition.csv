@@ -1,0 +1,11 @@
+run,old_leader,new_leader,partition_failover_ms,heal_to_converged_ms
+1,node5,node3,734.53,104.72
+2,node1,node5,813.2,168.47
+3,node1,node4,643.78,85.54
+4,node1,node4,908.47,42.09
+5,node4,node2,1455.3,114.93
+6,node1,node5,1535.07,108.83
+7,node1,node5,843.36,200.63
+8,node3,node2,951.89,107.94
+9,node2,node4,588.54,86.05
+10,node2,node3,725.92,156.16

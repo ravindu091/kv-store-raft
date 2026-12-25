@@ -1,0 +1,11 @@
+run,old_leader,new_leader,failover_ms,lost_writes
+1,node3,node5,655.13,0
+2,node5,node1,649.53,0
+3,node5,node1,1220.57,0
+4,node4,node1,1313.68,0
+5,node2,node4,1207.57,0
+6,node2,node1,1234.06,0
+7,node5,node1,1253.03,0
+8,node4,node3,632.81,0
+9,node5,node2,615.41,0
+10,node1,node2,1251.07,0

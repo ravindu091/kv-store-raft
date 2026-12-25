@@ -1,0 +1,110 @@
+{
+  "settings": {
+    "nodes": 5,
+    "majority": 3,
+    "heartbeat_ms": 100,
+    "election_min_ms": 500,
+    "election_max_ms": 1000,
+    "rpc_timeout_ms": 200,
+    "runs": 10
+  },
+  "leaders_per_term_max": 1,
+  "failover_ms": {
+    "n": 10,
+    "min": 615.41,
+    "median": 1214.07,
+    "mean": 1003.286,
+    "max": 1313.68
+  },
+  "predicted_detection_ms": 550.0,
+  "partition_failover_ms": {
+    "n": 10,
+    "min": 588.54,
+    "median": 828.28,
+    "mean": 920.006,
+    "max": 1535.07
+  },
+  "heal_to_converged_ms": {
+    "n": 10,
+    "min": 42.09,
+    "median": 108.385,
+    "mean": 117.536,
+    "max": 200.63
+  },
+  "recovery_100keys_ms": {
+    "n": 9,
+    "min": 89.46,
+    "median": 157.05,
+    "mean": 138.51,
+    "max": 165.9
+  },
+  "recovery_500keys_ms": {
+    "n": 1,
+    "min": 343.98,
+    "median": 343.98,
+    "mean": 343.98,
+    "max": 343.98
+  },
+  "latency_ms": {
+    "PUT": {
+      "n": 130,
+      "min": 21.881,
+      "median": 35.721,
+      "mean": 38.391,
+      "max": 111.523
+    },
+    "GET_LINEARIZABLE": {
+      "n": 130,
+      "min": 22.827,
+      "median": 36.551,
+      "mean": 35.729,
+      "max": 55.468
+    },
+    "GET_STALE": {
+      "n": 130,
+      "min": 2.472,
+      "median": 4.109,
+      "mean": 4.718,
+      "max": 15.777
+    }
+  },
+  "ordering": {
+    "total_pairs": 5385,
+    "wall_violations": 490,
+    "lamport_violations": 0,
+    "local_monotonic_violations": 0
+  },
+  "cas_100_trials": {
+    "trials": 100,
+    "exact_one_winner": 100,
+    "c1_wins": 61,
+    "c2_wins": 39
+  },
+  "lamport_overhead": {
+    "iterations": 200000,
+    "tick_ns": 122.88,
+    "update_ns": 167.47,
+    "protobuf_overhead": {
+      "Command_PUT": {
+        "without_bytes": 20,
+        "with_lamport_bytes": 23,
+        "added_bytes": 3
+      },
+      "VoteRequest": {
+        "without_bytes": 13,
+        "with_lamport_bytes": 16,
+        "added_bytes": 3
+      },
+      "AppendRequest": {
+        "without_bytes": 15,
+        "with_lamport_bytes": 18,
+        "added_bytes": 3
+      },
+      "Result": {
+        "without_bytes": 12,
+        "with_lamport_bytes": 15,
+        "added_bytes": 3
+      }
+    }
+  }
+}
